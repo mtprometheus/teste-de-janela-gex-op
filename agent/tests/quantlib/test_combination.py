@@ -81,6 +81,92 @@ def test_weights_never_use_the_return_of_the_row_they_apply_to():
     assert not baseline.weights.iloc[20:].equals(altered.weights.iloc[20:])
 
 
+@pytest.mark.parametrize("method", ["ic", "icir"])
+@pytest.mark.parametrize("as_text", [False, True], ids=["timestamp", "iso-label"])
+def test_staggered_panels_use_past_observations_but_keep_output_labels(method, as_text):
+    values = np.tile(np.arange(1.0, 7.0), (8, 1))
+    full = panel(values, columns=6)
+    if as_text:
+        full.index = full.index.strftime("%Y-%m-%d")
+    late = full.iloc[4:]
+    warmup = full.index[:2]
+    scored = full.index[2:4]
+    future = late.index
+    output_index = future.append(full.index[:4])
+
+    returns = full * 0.01
+    returns.iloc[1::2, -2:] = returns.iloc[1::2, [-1, -2]].to_numpy()
+    changed = returns.copy()
+    changed.iloc[4:] *= -1
+    opts = {"method": method, "min_periods": 2, "standardize": False}
+    result = combine_factors({"late": late, "full": full}, returns, **opts)
+    different_future = combine_factors({"late": late, "full": full}, changed, **opts)
+    chronological = combine_factors({"full": full, "late": late}, returns, **opts)
+
+    assert result.weights.index.equals(output_index)
+    assert result.composite.index.equals(output_index)
+    assert result.composite.loc[scored].notna().all().all()
+    pd.testing.assert_frame_equal(
+        result.composite.loc[scored], different_future.composite.loc[scored]
+    )
+    pd.testing.assert_frame_equal(
+        result.weights.loc[scored], different_future.weights.loc[scored]
+    )
+    assert not result.composite.loc[future].equals(
+        different_future.composite.loc[future]
+    )
+    assert result.weights.loc[warmup].isna().all().all()
+    assert result.composite.loc[warmup].isna().all().all()
+    pd.testing.assert_frame_equal(
+        result.composite.loc[warmup], different_future.composite.loc[warmup]
+    )
+    pd.testing.assert_frame_equal(
+        result.composite, chronological.composite.reindex(output_index)
+    )
+    pd.testing.assert_frame_equal(
+        result.weights,
+        chronological.weights.reindex(
+            index=output_index, columns=result.weights.columns
+        ),
+    )
+
+
+def test_sparse_weight_table_holds_only_in_observation_time():
+    full = panel(np.tile(np.arange(1.0, 7.0), (4, 1)), columns=6)
+    late = full.iloc[2:]
+    dates = full.index
+    weights = pd.DataFrame(
+        {"late": [0.0, 1.0], "full": [1.0, 0.0]}, index=dates[[1, 3]]
+    )
+    result = combine_factors(
+        {"late": late, "full": full},
+        method="explicit",
+        weights=weights,
+        standardize=False,
+    )
+
+    assert result.weights.index.equals(dates[[2, 3, 0, 1]])
+    assert result.weights.loc[dates[0]].isna().all()
+    assert result.weights.loc[dates[2]].tolist() == [0.0, 1.0]
+    pd.testing.assert_series_equal(result.composite.loc[dates[2]], full.loc[dates[2]])
+
+
+def test_weight_turnover_follows_observation_time_with_staggered_panels():
+    full = panel(np.tile(np.arange(1.0, 7.0), (4, 1)), columns=6)
+    late = full.iloc[2:]
+    weights = pd.DataFrame(
+        {"late": [0.0, 0.4, 1.0], "full": [1.0, 0.6, 0.0]}, index=full.index[[0, 1, 3]]
+    )
+    result = combine_factors(
+        {"late": late, "full": full},
+        method="explicit",
+        weights=weights,
+        standardize=False,
+    )
+
+    assert result.diagnostics["weight_turnover"] == pytest.approx(2 / 3)
+
+
 def test_history_shorter_than_min_periods_is_skipped_not_defaulted():
     first, second = sample(rows=30)
     returns = first * 0.01
