@@ -322,6 +322,12 @@ exchange timezone, set `timestamp_basis: session_date` on that source in
 `~/.vibe-trading/data-bridge/config.yaml`. For example, a daily bar labeled
 `2024-03-11 00:00:00+08:00` belongs to March 11 in this mode. Use a local date
 column when the database already returns timestamps converted to UTC.
+Bars that break the OHLC invariants are dropped by default. Set
+`invalid_bars: warn` to keep and log them, or `invalid_bars: raise` to fail the
+read, at the top of `config.yaml` or on one source (the source value wins).
+Backtests still drop such bars before the engine sees them, so `warn` only
+keeps them for callers that read the local loader directly; `raise` still
+stops a backtest.
 
 The shared backtest market classifier recognizes `BTC/USD`, `ETH/USD`,
 `BNB/USD`, `SOL/USD`, `ADA/USD`, and `DOGE/USD` as crypto. Fiat pairs such as
